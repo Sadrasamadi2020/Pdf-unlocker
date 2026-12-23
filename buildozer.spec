@@ -19,18 +19,14 @@ android.sdk = 24
 
 android.accept_sdk_license = True
 
-# مهم: جلوگیری از آپدیت خودکار SDK به نسخه‌های پیش‌نمایش
+# جلوگیری از آپدیت خودکار SDK به نسخه‌های پیش‌نمایش
 android.skip_update = True
-
-# نسخه پایدار build-tools (نه 38.0.0rc2)
 android.build_tools_version = 35.0.0
 
 # شاخه پایدار python-for-android
 p4a.branch = v2024.01.21
 
-# پشتیبانی از هر دو معماری برای نصب روی گوشی‌های مختلف
 android.archs = arm64-v8a, armeabi-v7a
-
 android.allow_backup = True
 
 [buildozer]
