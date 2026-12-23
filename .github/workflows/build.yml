@@ -18,10 +18,15 @@ jobs:
           python-version: '3.11'
 
       - name: Install system deps
+        timeout-minutes: 15
         run: |
+          # حذف میرور کند azure و جایگزینی با سرور اصلی اوبونتو
+          sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list
+          sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt 2>/dev/null || true
+          sudo apt-get clean
           sudo apt update
           sudo apt install -y \
-            git zip unzip openjdk-17-jdk \
+            git zip unzip openjdk-17-jdk-headless \
             autoconf libtool pkg-config \
             zlib1g-dev libncurses5-dev libncursesw5-dev \
             libtinfo5 cmake libffi-dev libssl-dev automake
@@ -31,14 +36,11 @@ jobs:
           pip install --upgrade pip
           pip install "cython<3" buildozer
 
-      # 👇 این استپ جدید: نصب دستی build-tools نسخه پایدار
-      - name: Install Android build-tools
-        run: |
-          yes | ${HOME}/.buildozer/android/platform/android-sdk/tools/bin/sdkmanager "build-tools;30.0.3" --sdk_root=${HOME}/.buildozer/android/platform/android-sdk
-
       - name: Build APK
+        timeout-minutes: 40
         run: |
           export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+          export PATH=$JAVA_HOME/bin:$PATH
           yes | buildozer -v android debug
 
       - name: Upload APK
