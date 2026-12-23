@@ -18,14 +18,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Install Linux dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git zip unzip openjdk-17-jdk \
-            python3-pip autoconf automake libtool \
-            pkg-config zlib1g-dev libncurses5-dev \
-            libncursesw5-dev cmake libffi-dev libssl-dev
+            git zip unzip \
+            openjdk-17-jdk \
+            python3-pip \
+            autoconf automake libtool \
+            pkg-config zlib1g-dev \
+            libncurses5-dev libncursesw5-dev \
+            cmake libffi-dev libssl-dev
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -39,15 +42,38 @@ jobs:
           python3 -m pip install --user buildozer
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Clean old Android SDK cache
+      - name: Pin Buildozer Android Build Tools
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import buildozer
+
+          source = pathlib.Path(buildozer.__file__).parent / "targets" / "android.py"
+          code = source.read_text()
+
+          old = """        version = package_name.split(';')[1]
+                  build_tools_versions.append(parse(version))"""
+
+          new = """        version = package_name.split(';')[1]
+                  if version != "35.0.0":
+                      continue
+                  build_tools_versions.append(parse(version))"""
+
+          if old not in code:
+              raise RuntimeError("Could not find Buildozer version-selection code")
+
+          source.write_text(code.replace(old, new, 1))
+          print("Buildozer pinned to Android Build Tools 35.0.0")
+          PY
+
+      - name: Clean old Android cache
         run: |
           rm -rf "$HOME/.buildozer"
-          rm -rf ".buildozer"
-          mkdir -p "$HOME/.buildozer"
+          rm -rf .buildozer
 
       - name: Build APK
         run: |
-          yes | buildozer -v android debug
+          buildozer -v android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
