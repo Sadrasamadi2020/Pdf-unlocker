@@ -1,3 +1,9 @@
+"""PDF Unlocker for Android.
+
+Saves an unrestricted copy of a PDF you own or are authorized to modify.
+It does not guess or crack passwords.
+"""
+
 import os
 import threading
 
@@ -9,11 +15,9 @@ from kivy.metrics import dp
 from kivy.properties import ListProperty
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
-from kivy.uix.filechooser import FileChooserListView
 from kivy.uix.label import Label
-from kivy.uix.popup import Popup
 from kivy.uix.textinput import TextInput
-from kivy.uix.widget import Widget
+from kivy.utils import platform
 
 from pypdf import PdfReader, PdfWriter
 
@@ -27,10 +31,99 @@ TEXT = (0.94, 0.97, 1, 1)
 MUTED = (0.63, 0.70, 0.79, 1)
 DANGER = (1.0, 0.38, 0.38, 1)
 
-COMMON_PASSWORDS = [
-    "", "password", "123456", "1234", "admin", "12345",
-    "12345678", "qwerty", "1234567890", "abc123"
-]
+REQUEST_OPEN_PDF = 4101
+REQUEST_SAVE_PDF = 4102
+RESULT_OK = -1
+UNLOCK_TEXT = "Remove PDF restrictions"
+
+
+class WrongPassword(Exception):
+    pass
+
+
+def unlock_pdf(source, target, password=""):
+    """Write a decrypted copy of source to target. source is never modified."""
+    reader = PdfReader(source, strict=False)
+    if reader.is_encrypted and not reader.decrypt(password):
+        raise WrongPassword()
+    writer = PdfWriter(clone_from=reader)
+    with open(target, "wb") as output_file:
+        writer.write(output_file)
+    if PdfReader(target, strict=False).is_encrypted:
+        raise RuntimeError("The output file is still encrypted.")
+
+
+def copy_stream(source, target):
+    while True:
+        chunk = source.read(1024 * 1024)
+        if not chunk:
+            break
+        target.write(chunk)
+
+
+class AndroidFiles:
+    """System file picker (Storage Access Framework). Needs no storage permission."""
+
+    def __init__(self, on_opened, on_save_target, on_cancel):
+        from android import activity
+        from jnius import autoclass
+
+        self.Intent = autoclass("android.content.Intent")
+        self.OpenableColumns = autoclass("android.provider.OpenableColumns")
+        self.activity = autoclass("org.kivy.android.PythonActivity").mActivity
+        self.on_opened = on_opened
+        self.on_save_target = on_save_target
+        self.on_cancel = on_cancel
+        activity.bind(on_activity_result=self._on_result)
+
+    def _start(self, action, request_code, title=None):
+        intent = self.Intent(action)
+        intent.addCategory(self.Intent.CATEGORY_OPENABLE)
+        intent.setType("application/pdf")
+        if title:
+            intent.putExtra(self.Intent.EXTRA_TITLE, title)
+        self.activity.startActivityForResult(intent, request_code)
+
+    def pick(self):
+        self._start(self.Intent.ACTION_OPEN_DOCUMENT, REQUEST_OPEN_PDF)
+
+    def save_as(self, name):
+        self._start(self.Intent.ACTION_CREATE_DOCUMENT, REQUEST_SAVE_PDF, name)
+
+    def _on_result(self, request_code, result_code, intent):
+        if request_code not in (REQUEST_OPEN_PDF, REQUEST_SAVE_PDF):
+            return
+        uri = intent.getData() if result_code == RESULT_OK and intent else None
+        # This runs on the Android UI thread, so hand over to the Kivy thread.
+        if uri is None:
+            callback = lambda _dt: self.on_cancel()
+        elif request_code == REQUEST_OPEN_PDF:
+            callback = lambda _dt: self.on_opened(uri)
+        else:
+            callback = lambda _dt: self.on_save_target(uri)
+        Clock.schedule_once(callback, 0)
+
+    def display_name(self, uri):
+        try:
+            cursor = self.activity.getContentResolver().query(uri, None, None, None, None)
+            try:
+                if cursor.moveToFirst():
+                    index = cursor.getColumnIndex(self.OpenableColumns.DISPLAY_NAME)
+                    if index >= 0:
+                        return cursor.getString(index)
+            finally:
+                cursor.close()
+        except Exception:
+            pass
+        return "document.pdf"
+
+    def open_uri(self, uri, mode):
+        """Return a normal Python file object for a content URI."""
+        descriptor = self.activity.getContentResolver().openFileDescriptor(
+            uri, "r" if mode == "rb" else "wt")
+        if descriptor is None:
+            raise RuntimeError("Android could not open the file.")
+        return os.fdopen(descriptor.detachFd(), mode)
 
 
 class RoundedPanel(BoxLayout):
@@ -81,6 +174,8 @@ class PillButton(Button):
 class PDFUnlockerScreen(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(orientation="vertical", **kwargs)
+        self.files = None
+        self.file_title = ""
         self.padding = [dp(20), dp(22), dp(20), dp(18)]
         self.spacing = dp(14)
         self.selected_path = ""
@@ -143,7 +238,7 @@ class PDFUnlockerScreen(BoxLayout):
         self.add_widget(pass_card)
 
         # Action
-        self.unlock_button = PillButton(text="Remove PDF restrictions", size_hint_y=None,
+        self.unlock_button = PillButton(text=UNLOCK_TEXT, size_hint_y=None,
                                         height=dp(56), font_size="16sp", button_color=ACCENT,
                                         text_color=BG)
         self.unlock_button.bind(on_release=self.unlock)
@@ -167,99 +262,115 @@ class PDFUnlockerScreen(BoxLayout):
         footer.bind(size=lambda obj, val: setattr(obj, "text_size", val))
         self.add_widget(footer)
 
-    def pick_file(self, *_):
-        start = "/storage/emulated/0/Download"
-        if not os.path.isdir(start):
-            start = "/storage/emulated/0"
-        chooser = FileChooserListView(path=start, filters=["*.pdf"], dirselect=False)
-        body = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(10))
-        body.add_widget(chooser)
-        buttons = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
-        cancel = Button(text="Cancel")
-        choose = Button(text="Choose PDF", bold=True)
-        buttons.add_widget(cancel)
-        buttons.add_widget(choose)
-        body.add_widget(buttons)
-        popup = Popup(title="Choose a PDF", content=body, size_hint=(0.94, 0.9),
-                      separator_color=ACCENT)
-        cancel.bind(on_release=popup.dismiss)
-        choose.bind(on_release=lambda *_: self._accept_file(chooser.selection, popup))
-        popup.open()
+    def _cache(self, name):
+        return os.path.join(App.get_running_app().user_data_dir, name)
 
-    def _accept_file(self, selection, popup):
-        if selection and os.path.isfile(selection[0]):
-            path = selection[0]
-            if not path.lower().endswith(".pdf"):
-                self._set_status("Please select a PDF file.", error=True)
-                return
+    def start_android(self):
+        try:
+            self.files = AndroidFiles(self._on_opened, self._on_save_target, self._on_cancel)
+        except Exception as exc:
+            self._set_status("File access could not start:\n" + str(exc), error=True)
+
+    def pick_file(self, *_):
+        if not self.files:
+            self._set_status("File selection works only in the Android app.", error=True)
+            return
+        try:
+            self.files.pick()
+        except Exception as exc:
+            self._set_status("Could not open the file picker:\n" + str(exc), error=True)
+
+    def _reset_file(self):
+        self.selected_path = ""
+        self.password_input.text = ""
+        self.file_name.text = "No PDF selected"
+        self.file_path.text = "Choose a PDF file from your device"
+        self.file_state.text = "NO FILE"
+
+    def _on_cancel(self):
+        self._set_status("Cancelled.")
+
+    def _set_busy(self, busy):
+        self.unlock_button.disabled = busy
+        self.pick_button.disabled = busy
+        self.unlock_button.text = "Processing..." if busy else UNLOCK_TEXT
+
+    def _run(self, work, *args):
+        self._set_busy(True)
+        self._set_status("Working. Please wait...")
+        threading.Thread(target=self._guard, args=(work,) + args, daemon=True).start()
+
+    def _guard(self, work, *args):
+        try:
+            done = work(*args)
+        except WrongPassword:
+            done = lambda: self._set_status(
+                "Wrong or missing password. Enter the correct password and try again.", error=True)
+        except Exception as exc:
+            message = "Operation failed:\n{}: {}".format(type(exc).__name__, exc)
+            done = lambda: self._set_status(message, error=True)
+        finally:
+            if platform == "android":
+                from jnius import detach
+                detach()
+
+        def update(_dt):
+            self._set_busy(False)
+            done()
+        Clock.schedule_once(update, 0)
+
+    def _on_opened(self, uri):
+        self._reset_file()
+        name = self.files.display_name(uri)
+        source = self.files.open_uri
+        self._run(self._import, source, uri, name)
+
+    def _import(self, open_uri, uri, name):
+        path = self._cache("input.pdf")
+        with open_uri(uri, "rb") as source, open(path, "wb") as target:
+            copy_stream(source, target)
+
+        def done():
             self.selected_path = path
-            self.file_name.text = os.path.basename(path)
-            self.file_path.text = path
+            self.file_title = name
+            self.file_name.text = name
+            self.file_path.text = "{:.1f} MB".format(os.path.getsize(path) / 1048576)
             self.file_state.text = "PDF READY"
-            self.file_state.color = ACCENT
-            self._set_status("PDF selected. Enter its opening password if it has one, then tap Remove PDF restrictions.")
-            popup.dismiss()
+            self._set_status("PDF selected. Enter its password if it has one, then tap " + UNLOCK_TEXT + ".")
+        return done
 
     def unlock(self, *_):
         if not self.selected_path:
             self._set_status("Select a PDF file first.", error=True)
             return
-        self.unlock_button.disabled = True
-        self.unlock_button.text = "Processing..."
-        self._set_status("Working on your PDF. Please wait...")
-        password = self.password_input.text
-        path = self.selected_path
-        threading.Thread(target=self._process_pdf, args=(path, password), daemon=True).start()
+        self._run(self._unlock, self.selected_path, self.password_input.text)
 
-    def _process_pdf(self, src, supplied_password):
-        try:
-            reader = PdfReader(src)
-            if reader.is_encrypted:
-                passwords = [supplied_password] + [p for p in COMMON_PASSWORDS if p != supplied_password]
-                opened = False
-                for password in passwords:
-                    try:
-                        if reader.decrypt(password):
-                            opened = True
-                            break
-                    except Exception:
-                        continue
-                if not opened:
-                    self._finish("Could not open this PDF. Check the password. This app does not crack unknown passwords.", True)
-                    return
+    def _unlock(self, path, password):
+        unlock_pdf(path, self._cache("output.pdf"), password)
 
-            writer = PdfWriter()
-            for page in reader.pages:
-                writer.add_page(page)
+        def done():
+            self._set_status("Unlocked. Choose where to save the new copy.")
+            self.files.save_as(os.path.splitext(self.file_title)[0] + "_unlocked.pdf")
+        return done
 
-            # Copy document metadata where possible.
+    def _on_save_target(self, uri):
+        self._run(self._export, uri)
+
+    def _export(self, uri):
+        with open(self._cache("output.pdf"), "rb") as source, self.files.open_uri(uri, "wb") as target:
+            copy_stream(source, target)
+        # Do not keep decrypted or private copies inside the app.
+        for name in ("input.pdf", "output.pdf"):
             try:
-                if reader.metadata:
-                    metadata = {str(k): str(v) for k, v in reader.metadata.items() if v is not None}
-                    if metadata:
-                        writer.add_metadata(metadata)
-            except Exception:
+                os.remove(self._cache(name))
+            except OSError:
                 pass
 
-            root, ext = os.path.splitext(src)
-            out = root + "_unlocked" + ext
-            counter = 1
-            while os.path.exists(out):
-                out = f"{root}_unlocked_{counter}{ext}"
-                counter += 1
-            with open(out, "wb") as output_file:
-                writer.write(output_file)
-            self._finish("Success!\nA new unrestricted copy was saved as:\n" + out, False)
-        except Exception as exc:
-            self._finish("Could not process this PDF:\n" + str(exc), True)
-
-    def _finish(self, message, error):
-        def update(_dt):
-            self.status.text = message
-            self.status.color = DANGER if error else ACCENT
-            self.unlock_button.disabled = False
-            self.unlock_button.text = "Remove PDF restrictions"
-        Clock.schedule_once(update, 0)
+        def done():
+            self._reset_file()
+            self._set_status("Success!\nThe unrestricted copy was saved. Your original file is unchanged.")
+            self.status.color = ACCENT
+        return done
 
     def _set_status(self, message, error=False):
         self.status.text = message
@@ -269,7 +380,12 @@ class PDFUnlockerScreen(BoxLayout):
 class PDFUnlockerApp(App):
     def build(self):
         self.title = "PDF Unlocker"
+        Window.softinput_mode = "below_target"
         return PDFUnlockerScreen()
+
+    def on_start(self):
+        if platform == "android":
+            self.root.start_android()
 
 
 if __name__ == "__main__":
