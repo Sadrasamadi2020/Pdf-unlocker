@@ -15,7 +15,7 @@ android.ndk = 25b
 android.sdk = 24
 android.accept_sdk_license = True
 android.allow_backup = True
-android.build_tools_version = 30.0.3
+android.build_tools_version = 30.0.2
 
 [buildozer]
 log_level = 2
