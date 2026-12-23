@@ -6,9 +6,9 @@ package.domain = org.pdfunlocker
 
 source.dir = .
 source.include_exts = py,kv,png,jpg,atlas,ttf,txt,md
-version = 1.1.0
+version = 1.2.0
 
-requirements = python3,kivy,pypdf==5.9.0,pyjnius
+requirements = python3,kivy,pypdf==5.9.0,pycryptodome,pyjnius
 
 orientation = portrait
 fullscreen = 0
