@@ -25,11 +25,9 @@ class MainScreen(BoxLayout):
         self.spacing = 15
         Window.clearcolor = (0.95, 0.95, 0.95, 1)
 
-        self.add_widget(Label(text="PDF Unlocker", font_size=28,
-                              size_hint=(1, 0.12)))
+        self.add_widget(Label(text="PDF Unlocker", font_size=28, size_hint=(1, 0.12)))
 
-        self.path_label = Label(text="No file selected",
-                                size_hint=(1, 0.13), font_size=14)
+        self.path_label = Label(text="No file selected", size_hint=(1, 0.13), font_size=14)
         self.add_widget(self.path_label)
 
         btn_pick = Button(text="Select PDF", size_hint=(1, 0.18), font_size=18)
