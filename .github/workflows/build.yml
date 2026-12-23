@@ -7,28 +7,20 @@ on:
 
 jobs:
   build-android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04   # مهم: ۲۲.۰۴ پایدارتره
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # آپدیت Docker برای جلوگیری از خطای OCI
-      - name: Update Docker
+      - name: Build APK with official Buildozer image
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --only-upgrade docker-ce docker-ce-cli containerd.io
-
-      # استفاده از Buildozer با ایمیج پایدار (نه latest خراب)
-      - name: Build with Buildozer
-        uses: ArtemSBulgakov/buildozer-action@v1
-        id: buildozer
-        with:
-          workdir: .
-          buildozer_version: stable
-          image: kivy/buildozer:stable   # 👈 کلید حل مشکل
+          docker run --rm \
+            -v "$PWD":/home/user/hostcwd \
+            -v "$HOME/.buildozer":/home/user/.buildozer \
+            kivy/buildozer:latest android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: pdf-unlocker-apk
-          path: ${{ steps.buildozer.outputs.filename }}
+          path: bin/*.apk
